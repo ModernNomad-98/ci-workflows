@@ -49,16 +49,18 @@ if [[ -n "${ONLY_REPO:-}" ]]; then repos=("$ONLY_REPO"); fi
 if (( ${#repos[@]} == 0 )); then echo "no repositories configured under poll.repos"; exit 0; fi
 
 reviewed=0
+failed=0
 review_pr() {
-  local repo="$1" pr="$2" reason="$3"
+  local repo="$1" pr="$2" reason="$3" sha="$4" rc=0
   echo "::group::review $repo#$pr ($reason)"
   (
-    cd "$REVIEW_TOOL_DIR"
+    cd "$REVIEW_TOOL_DIR" || exit 1
+    export POLL_HEAD="$sha"
     # The vendored tool (tools/deepseek-review, this commit). GITHUB_ACTIONS=true makes it post a
     # COMMENT review ending in the DeepSeek_Sherlock signature. Reasoning is NOT logged here:
     # this repository is public, so its job logs are too (SHERLOCK_LOG_REASONING stays unset).
     REPO_INPUT="$repo" PR_NUMBER_INPUT="$pr" MODEL_INPUT="$model" EXCLUDE_INPUT="$exclude" \
-    nu -I "$REVIEW_TOOL_DIR/nu" -c '
+    timeout -k 10s 1100s nu -I "$REVIEW_TOOL_DIR/nu" -c '
       use review.nu *
       (deepseek-review $env.CHAT_TOKEN
         --model $env.MODEL_INPUT
@@ -68,8 +70,9 @@ review_pr() {
         --exclude $env.EXCLUDE_INPUT
         --max-length 0)
     '
-  )
+  ) || rc=$?
   echo "::endgroup::"
+  return "$rc"
 }
 
 for repo in "${repos[@]}"; do
@@ -112,9 +115,14 @@ for repo in "${repos[@]}"; do
     fi
 
     if [[ -z "$reason" ]]; then echo "#$pr: up to date (head ${head:0:8} reviewed=$head_reviewed, auto=$auto)"; continue; fi
-    if (( reviewed >= max_per_run )); then echo "#$pr: due ($reason) but max-per-run=$max_per_run reached — next run"; continue; fi
-    review_pr "$repo" "$pr" "$reason"
-    reviewed=$((reviewed + 1))
+    if (( reviewed + failed >= max_per_run )); then echo "#$pr: due ($reason) but max-per-run=$max_per_run reached — next run"; continue; fi
+    if review_pr "$repo" "$pr" "$reason" "$head"; then
+      reviewed=$((reviewed + 1))
+    else
+      echo "::error::Review incomplete for $repo#$pr at $head"
+      failed=$((failed + 1))
+    fi
   done
 done
-echo "done: $reviewed review(s) posted"
+echo "done: $reviewed review(s) posted, $failed failed"
+exit "$(( failed > 0 ))"
