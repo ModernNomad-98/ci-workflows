@@ -75,10 +75,11 @@ def submit-review-to-pr [
   print $'Posting review to: (ansi g)($review_url)(ansi reset)'
 
   try {
-    let response = http post -e -f --max-time $SHERLOCK.GH_TIMEOUT -t application/json -H $headers $review_url {
-      event: 'COMMENT'
-      body: $review_body
-    }
+    let fields = {event: 'COMMENT', body: $review_body}
+    let submission = if ($env.POLL_HEAD? | is-not-empty) {
+      $fields | insert commit_id $env.POLL_HEAD
+    } else { $fields }
+    let response = http post -e -f --max-time $SHERLOCK.GH_TIMEOUT -t application/json -H $headers $review_url $submission
 
     let status = $response | get -o status | default 0
 
@@ -234,7 +235,15 @@ export def --env deepseek-review [
 
   # Sherlock patch P3/P5: full response (status + body), bounded by a timeout, non-2xx surfaced.
   let full = try {
-    http post -e -f --max-time $SHERLOCK.CHAT_TIMEOUT -H $CHAT_HEADER -t application/json $url $payload
+    if ($env.POLL_HEAD? | is-not-empty) {
+      let batch = ({payload: $payload, diff: $content} | to json -r
+        | ^python3 ../../scripts/review_batches.py | complete)
+      if ($batch.stderr | is-not-empty) { print -e $batch.stderr }
+      if $batch.exit_code != 0 { exit $ECODE.SERVER_ERROR }
+      $batch.stdout | from json
+    } else {
+      http post -e -f --max-time $SHERLOCK.CHAT_TIMEOUT -H $CHAT_HEADER -t application/json $url $payload
+    }
   } catch {|err|
     print $'✖️ DeepSeek request failed or timed out after ($SHERLOCK.CHAT_TIMEOUT): ($err.msg)'
     exit $ECODE.SERVER_ERROR
