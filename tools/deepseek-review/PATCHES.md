@@ -23,9 +23,18 @@ Every change from upstream is listed here and marked `Sherlock patch Pn` in the 
 - P5: mock HTTP 400 prints the error JSON and exits non-zero; mock stall with a 5 s limit fails at 5.3 s.
 - Reusable-workflow gating (ported from upstream `action.yaml`): PR event, owner mention → review; bot, outsider, look-alike mention, no mention, non-PR issue → skip.
 
+## P6 — Scheduled poller only
+
+With POLL_HEAD set, review.nu delegates the filtered diff and request to
+scripts/review_batches.py. Requests use a conservative UTF-8 byte ceiling.
+Only complete responses are combined and signed. The integration pass sees
+the batch reports, not the full diff. The poller checks the head before and
+after inference and pins the COMMENT to that commit. Reusable callers keep
+the original transport. Run python3 -m unittest discover -s scripts offline.
+
 ## Updating from upstream
 
 The vendored files were converted from CRLF to LF line endings; compare with
 `diff --strip-trailing-cr` or `git diff --ignore-cr-at-eol`, otherwise every line shows as changed.
-Diff upstream `nu/` against the commit above, re-apply P1–P5, re-run the checks, then release
+Diff upstream `nu/` against the commit above, re-apply P1–P6, re-run the checks, then release
 (README, "Releasing a tool change").
